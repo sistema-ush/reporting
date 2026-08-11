@@ -395,7 +395,11 @@ const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto
 const MONTHS_SHORT = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
 
 /* ============ STATE ============ */
-const STORAGE_KEY = 'signos_vitales_data_v1';
+const STORAGE_KEY = 'signos_vitales_data_v1'; // localStorage cache key (safety net only)
+const JSONBIN_ID = '6a7b9179f5f4af5e290922da';
+const JSONBIN_KEY = '$2a$10$sknZPUMRp0HxHjOY160/m.ItyY7uvx3GKjpmBM2bWBAL8a0o0inwK';
+const JSONBIN_BASE = 'https://api.jsonbin.io/v3/b/' + JSONBIN_ID;
+
 let state = defaultState();
 let saving = false, pendingSave = false, lastLocalSaveAt = 0;
 
@@ -406,16 +410,55 @@ function defaultState(){
     updatedAt: 0,
   };
 }
-async function loadState(){
-  try{
-    const res = await window.storage.get(STORAGE_KEY, true);
-    if(!res || !res.value) return defaultState();
-    const parsed = JSON.parse(res.value);
-    if(!parsed.sedes || !parsed.data) return defaultState();
-    if(!parsed.updatedAt) parsed.updatedAt = 0;
-    return parsed;
-  }catch(e){ return defaultState(); }
+
+async function jsonbinGet(){
+  const res = await fetch(JSONBIN_BASE + '/latest', {
+    headers: { 'X-Master-Key': JSONBIN_KEY, 'X-Bin-Meta': 'false' }
+  });
+  if(!res.ok) throw new Error('jsonbin GET failed: '+res.status);
+  return await res.json();
 }
+async function jsonbinPut(data){
+  const res = await fetch(JSONBIN_BASE, {
+    method:'PUT',
+    headers: { 'Content-Type':'application/json', 'X-Master-Key': JSONBIN_KEY },
+    body: JSON.stringify(data)
+  });
+  if(!res.ok) throw new Error('jsonbin PUT failed: '+res.status);
+  return await res.json();
+}
+function normalizeState(parsed){
+  if(!parsed || !parsed.sedes || !parsed.data) return null;
+  if(!parsed.updatedAt) parsed.updatedAt = 0;
+  return parsed;
+}
+
+// Used only at startup: any failure (including "no data yet") falls back to
+// the local cache, and only to a truly empty state if that's also missing.
+async function loadStateOrDefault(){
+  try{
+    const raw = await jsonbinGet();
+    const parsed = normalizeState(raw);
+    if(parsed) return parsed;
+  }catch(e){ console.warn('No se pudo leer jsonbin, uso cache local', e); }
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? normalizeState(JSON.parse(raw)) : null;
+    if(parsed) return parsed;
+  }catch(e){}
+  return defaultState();
+}
+
+// Used by the periodic refresh: on ANY failure, throws instead of returning an
+// empty state, so the caller keeps whatever is already loaded rather than
+// wiping it out with a false "empty" read.
+async function loadStateStrict(){
+  const raw = await jsonbinGet();
+  const parsed = normalizeState(raw);
+  if(!parsed) throw new Error('malformed read');
+  return parsed;
+}
+
 async function saveState(){
   // simple queue so overlapping saves don't race
   if(saving){ pendingSave = true; return true; }
@@ -423,12 +466,14 @@ async function saveState(){
   let ok = true;
   try{
     state.updatedAt = Date.now();
-    await window.storage.set(STORAGE_KEY, JSON.stringify(state), true);
+    await jsonbinPut(state);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); // local safety-net cache
     lastLocalSaveAt = state.updatedAt;
   }catch(e){
     console.error('Error al guardar', e);
     showSyncError();
     ok = false;
+    try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e2){}
   }finally{
     saving = false;
     if(pendingSave){ pendingSave = false; saveState(); }
@@ -966,29 +1011,29 @@ function renderAll(){
 
 async function init(){
   populateYearSelect();
-  state = await loadState();
+  state = await loadStateOrDefault();
   lastLocalSaveAt = state.updatedAt || 0;
   if(!state.sedes.includes(currentSede)) currentSede = state.sedes[0];
   renderAll();
   document.getElementById('loadingOverlay').style.display='none';
 
   // Poll periodically so changes made from other devices show up here too.
-  // Skip while typing, while a save is in flight, or if the fetched copy
-  // is not actually newer than what we already have (avoids clobbering a
-  // just-made local change with a stale read).
+  // Skip while typing, while a save is in flight, if the read itself fails,
+  // or if the fetched copy is not actually newer than what we already have —
+  // any of those cases leaves `state` completely untouched.
   setInterval(async ()=>{
     const activeInForm = document.activeElement && document.activeElement.closest('#entryForm');
     if(activeInForm) return;
     if(saving || pendingSave) return;
     try{
-      const fresh = await loadState();
-      if((fresh.updatedAt||0) < lastLocalSaveAt) return; // stale read, ignore
+      const fresh = await loadStateStrict();
+      if((fresh.updatedAt||0) <= lastLocalSaveAt) return; // stale or same, ignore
       state = fresh;
       lastLocalSaveAt = state.updatedAt || lastLocalSaveAt;
       if(!state.sedes.includes(currentSede)) currentSede = state.sedes[0];
       renderAll();
       showSyncOk();
-    }catch(e){ showSyncError(); }
+    }catch(e){ /* read failed or nothing newer — keep current state untouched */ }
   }, 15000);
 }
 init();
