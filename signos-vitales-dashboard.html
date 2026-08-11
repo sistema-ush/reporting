@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Signos Vitales · Panel de Sedes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{
+  --bg:#0D1013;
+  --surface:#161B20;
+  --surface-2:#1E252C;
+  --line:#2A323B;
+  --text:#EDF0F2;
+  --muted:#8B96A3;
+  --muted-2:#5B6570;
+  --pulse:#3DDC97;
+  --pulse-glow:rgba(61,220,151,0.35);
+  --amber:#FFB020;
+  --coral:#FF6B5E;
+  --violet:#8B85F5;
+  --radius:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:'Inter',sans-serif;
+  min-height:100vh;
+  -webkit-font-smoothing:antialiased;
+}
+::selection{background:var(--pulse-glow);}
+.app{max-width:1320px;margin:0 auto;padding:28px 24px 80px;}
+
+/* ---------- Header / hero ---------- */
+.hero{
+  position:relative;
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  background:linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+  padding:28px 28px 0;
+  margin-bottom:22px;
+  overflow:hidden;
+}
+.hero-top{
+  display:flex;
+  justify-content:space-between;
+  align-items:flex-start;
+  flex-wrap:wrap;
+  gap:16px;
+  margin-bottom:18px;
+}
+.brand{display:flex;align-items:center;gap:12px;}
+.brand-mark{
+  width:38px;height:38px;border-radius:10px;
+  background:var(--pulse-glow);
+  display:flex;align-items:center;justify-content:center;
+  flex-shrink:0;
+}
+.brand-mark svg{width:20px;height:20px;stroke:var(--pulse);}
+.brand-text h1{
+  font-family:'Space Grotesk',sans-serif;
+  font-size:19px;font-weight:600;letter-spacing:-0.01em;
+}
+.brand-text p{font-size:12.5px;color:var(--muted);margin-top:1px;}
+
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}
+.sede-tabs{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:4px;}
+.sede-tab{
+  padding:7px 14px;border-radius:7px;border:none;background:transparent;
+  color:var(--muted);font-family:'Inter';font-size:13px;font-weight:600;
+  cursor:pointer;transition:all .15s ease;white-space:nowrap;
+}
+.sede-tab.active{background:var(--pulse);color:#08110D;}
+.sede-tab:not(.active):hover{color:var(--text);}
+
+select.year-select{
+  background:var(--surface-2);border:1px solid var(--line);color:var(--text);
+  padding:8px 12px;border-radius:10px;font-family:'IBM Plex Mono';font-size:13px;
+  cursor:pointer;
+}
+
+.hero-stats{display:flex;gap:0;flex-wrap:wrap;border-top:1px solid var(--line);}
+.hstat{flex:1;min-width:140px;padding:18px 20px;border-right:1px solid var(--line);}
+.hstat:last-child{border-right:none;}
+.hstat .label{font-size:11px;color:var(--muted-2);text-transform:uppercase;letter-spacing:.06em;font-weight:600;margin-bottom:6px;}
+.hstat .val{font-family:'IBM Plex Mono';font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;}
+.hstat .delta{font-size:12px;font-weight:600;margin-top:4px;font-family:'IBM Plex Mono';}
+.delta.up{color:var(--pulse);}
+.delta.down{color:var(--coral);}
+.delta.flat{color:var(--muted);}
+
+.pulse-wrap{position:relative;height:120px;margin:6px -4px 0;}
+#pulseChart{width:100%!important;height:100%!important;}
+
+/* ---------- Nav tabs ---------- */
+.nav{display:flex;gap:6px;margin-bottom:20px;border-bottom:1px solid var(--line);}
+.nav-btn{
+  padding:11px 4px;margin-right:22px;background:none;border:none;
+  color:var(--muted);font-family:'Inter';font-size:14px;font-weight:600;
+  cursor:pointer;border-bottom:2px solid transparent;transition:all .15s ease;
+}
+.nav-btn.active{color:var(--text);border-bottom-color:var(--pulse);}
+.nav-btn:hover:not(.active){color:var(--text);}
+
+/* ---------- Sections ---------- */
+.view{display:none;}
+.view.active{display:block;animation:fadeIn .25s ease;}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:translateY(0);}}
+
+.section-title{
+  font-family:'Space Grotesk';font-size:14px;font-weight:600;
+  color:var(--muted);text-transform:uppercase;letter-spacing:.06em;
+  margin:26px 0 12px;
+}
+.section-title:first-child{margin-top:0;}
+
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;}
+.kpi-card{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:16px 18px;
+}
+.kpi-card .label{font-size:12px;color:var(--muted);margin-bottom:8px;font-weight:500;}
+.kpi-card .value{font-family:'IBM Plex Mono';font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;}
+.kpi-card .sub{font-size:11.5px;color:var(--muted-2);margin-top:4px;}
+
+.chart-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px;}
+@media(max-width:820px){.chart-grid{grid-template-columns:1fr;}}
+.chart-card{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:18px 18px 10px;
+}
+.chart-card h3{font-size:13px;font-weight:600;color:var(--text);margin-bottom:12px;}
+.chart-card .canvas-wrap{height:220px;position:relative;}
+
+.compare-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-top:14px;}
+.compare-card h3{font-size:13px;font-weight:600;margin-bottom:12px;}
+.compare-card .canvas-wrap{height:260px;position:relative;}
+
+/* ---------- Forms ---------- */
+.form-shell{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:24px;}
+.form-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;}
+.form-head h2{font-family:'Space Grotesk';font-size:17px;font-weight:600;}
+.month-picker{display:flex;gap:8px;align-items:center;}
+.month-picker select{
+  background:var(--surface-2);border:1px solid var(--line);color:var(--text);
+  padding:8px 12px;border-radius:9px;font-family:'IBM Plex Mono';font-size:13px;
+}
+
+.field-group{margin-bottom:22px;}
+.field-group-title{font-size:12px;font-weight:700;color:var(--pulse);text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px;}
+.field-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;}
+.field{display:flex;flex-direction:column;gap:6px;}
+.field label{font-size:12.5px;color:var(--muted);}
+.field input{
+  background:var(--surface-2);border:1px solid var(--line);color:var(--text);
+  padding:9px 11px;border-radius:8px;font-family:'IBM Plex Mono';font-size:14px;
+  transition:border-color .15s ease;
+}
+.field input:focus{outline:none;border-color:var(--pulse);}
+
+.form-actions{display:flex;gap:10px;margin-top:24px;padding-top:20px;border-top:1px solid var(--line);}
+.btn{
+  padding:11px 20px;border-radius:9px;border:none;font-family:'Inter';font-size:13.5px;
+  font-weight:600;cursor:pointer;transition:all .15s ease;
+}
+.btn-primary{background:var(--pulse);color:#08110D;}
+.btn-primary:hover{filter:brightness(1.08);}
+.btn-ghost{background:var(--surface-2);color:var(--text);border:1px solid var(--line);}
+.btn-ghost:hover{border-color:var(--muted);}
+.save-msg{font-size:12.5px;color:var(--pulse);align-self:center;opacity:0;transition:opacity .3s ease;}
+.save-msg.show{opacity:1;}
+
+/* ---------- Import/export ---------- */
+.io-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+@media(max-width:820px){.io-grid{grid-template-columns:1fr;}}
+.io-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:24px;}
+.io-card h3{font-family:'Space Grotesk';font-size:15px;font-weight:600;margin-bottom:8px;}
+.io-card p{font-size:13px;color:var(--muted);line-height:1.55;margin-bottom:16px;}
+.dropzone{
+  border:1.5px dashed var(--line);border-radius:10px;padding:28px 16px;
+  text-align:center;cursor:pointer;transition:all .15s ease;
+}
+.dropzone:hover, .dropzone.drag{border-color:var(--pulse);background:rgba(61,220,151,0.04);}
+.dropzone svg{width:26px;height:26px;stroke:var(--muted);margin-bottom:8px;}
+.dropzone p{margin:0;font-size:13px;color:var(--muted);}
+.dropzone .fname{font-family:'IBM Plex Mono';color:var(--pulse);font-size:12.5px;margin-top:6px;}
+input[type=file]{display:none;}
+.import-log{margin-top:14px;font-size:12.5px;color:var(--muted);font-family:'IBM Plex Mono';white-space:pre-wrap;line-height:1.6;max-height:140px;overflow-y:auto;}
+.import-log.err{color:var(--coral);}
+.import-log.ok{color:var(--pulse);}
+
+.empty-hint{font-size:12px;color:var(--muted-2);margin-top:10px;}
+
+footer{margin-top:40px;text-align:center;font-size:11.5px;color:var(--muted-2);}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- HERO -->
+  <div class="hero">
+    <div class="hero-top">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2 8 4-16 2 8h6"/></svg>
+        </div>
+        <div class="brand-text">
+          <h1>Signos Vitales</h1>
+          <p>Panel de indicadores · Fitcode Consultora</p>
+        </div>
+      </div>
+      <div class="controls">
+        <select class="year-select" id="yearSelect"></select>
+        <div class="sede-tabs" id="sedeTabs"></div>
+      </div>
+    </div>
+    <div class="hero-stats" id="heroStats"></div>
+    <div class="pulse-wrap"><canvas id="pulseChart"></canvas></div>
+  </div>
+
+  <!-- NAV -->
+  <div class="nav">
+    <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+    <button class="nav-btn" data-view="carga">Carga manual</button>
+    <button class="nav-btn" data-view="excel">Importar / Exportar</button>
+    <button class="nav-btn" data-view="sedes">Sedes</button>
+  </div>
+
+  <!-- DASHBOARD -->
+  <div class="view active" id="view-dashboard">
+    <div class="section-title">Indicadores clave · mes seleccionado</div>
+    <div class="month-picker" style="margin-bottom:14px;">
+      <select id="dashMonthSelect"></select>
+    </div>
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="section-title">Evolución mensual</div>
+    <div class="chart-grid">
+      <div class="chart-card"><h3>Ventas vs. Bajas</h3><div class="canvas-wrap"><canvas id="chartVentasBajas"></canvas></div></div>
+      <div class="chart-card"><h3>Débito automático (final de mes)</h3><div class="canvas-wrap"><canvas id="chartDebito"></canvas></div></div>
+      <div class="chart-card"><h3>Visitas y conversión a socios</h3><div class="canvas-wrap"><canvas id="chartVisitas"></canvas></div></div>
+      <div class="chart-card"><h3>Deuda total vs. deuda cobrada</h3><div class="canvas-wrap"><canvas id="chartDeuda"></canvas></div></div>
+    </div>
+
+    <div class="section-title">Comparativa entre sedes · mes seleccionado</div>
+    <div class="compare-card"><div class="canvas-wrap"><canvas id="chartCompare"></canvas></div></div>
+  </div>
+
+  <!-- CARGA MANUAL -->
+  <div class="view" id="view-carga">
+    <div class="form-shell">
+      <div class="form-head">
+        <h2>Carga manual — <span id="cargaSedeLabel"></span></h2>
+        <div class="month-picker">
+          <select id="cargaMonthSelect"></select>
+        </div>
+      </div>
+      <form id="entryForm"></form>
+      <div class="form-actions">
+        <button type="submit" form="entryForm" class="btn btn-primary">Guardar mes</button>
+        <button type="button" class="btn btn-ghost" id="clearMonthBtn">Vaciar campos</button>
+        <span class="save-msg" id="saveMsg">Guardado ✓</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- IMPORT/EXPORT -->
+  <div class="view" id="view-excel">
+    <div class="io-grid">
+      <div class="io-card">
+        <h3>Importar desde Excel</h3>
+        <p>Subí un archivo con la plantilla simplificada (una fila por sede + mes). Si no tenés el archivo todavía, descargá primero la plantilla vacía.</p>
+        <div class="dropzone" id="dropzone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg>
+          <p>Arrastrá tu archivo .xlsx o hacé clic para elegirlo</p>
+          <div class="fname" id="fname"></div>
+        </div>
+        <input type="file" id="fileInput" accept=".xlsx,.xls">
+        <div class="import-log" id="importLog"></div>
+      </div>
+      <div class="io-card">
+        <h3>Plantilla y exportación</h3>
+        <p>Descargá la plantilla en blanco para completar en Excel, o exportá los datos que ya cargaste (por ejemplo para hacer un backup o editar varios meses de una).</p>
+        <button class="btn btn-primary" id="downloadTemplateBtn" style="width:100%;margin-bottom:10px;">Descargar plantilla en blanco</button>
+        <button class="btn btn-ghost" id="exportDataBtn" style="width:100%;margin-bottom:10px;">Exportar datos actuales a Excel</button>
+        <div class="empty-hint">La plantilla incluye una hoja por sede (Studio, Impacto, Active) con los mismos indicadores que ves en Carga manual.</div>
+      </div>
+    </div>
+    <div class="io-grid" style="margin-top:14px;">
+      <div class="io-card">
+        <h3>Backup local (JSON)</h3>
+        <p>Tu data se guarda en este navegador. Para no perderla si limpiás el caché, o para pasarla a otra compu, exportá y guardá este archivo.</p>
+        <button class="btn btn-ghost" id="exportJsonBtn" style="width:100%;">Descargar backup .json</button>
+      </div>
+      <div class="io-card">
+        <h3>Restaurar backup</h3>
+        <p>Subí un archivo .json exportado previamente para restaurar todos los datos (reemplaza lo que tengas cargado ahora).</p>
+        <div class="dropzone" id="dropzoneJson">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg>
+          <p>Arrastrá tu backup .json o hacé clic para elegirlo</p>
+          <div class="fname" id="fnameJson"></div>
+        </div>
+        <input type="file" id="jsonInput" accept=".json">
+      </div>
+    </div>
+  </div>
+
+  <!-- SEDES -->
+  <div class="view" id="view-sedes">
+    <div class="form-shell">
+      <div class="form-head"><h2>Gestionar sedes</h2></div>
+      <div class="field-row" id="sedeManageList" style="margin-bottom:18px;"></div>
+      <div style="display:flex;gap:10px;">
+        <input type="text" id="newSedeInput" placeholder="Nombre de la nueva sede" style="flex:1;background:var(--surface-2);border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:8px;font-family:Inter;font-size:14px;">
+        <button class="btn btn-primary" id="addSedeBtn">Agregar sede</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>Signos Vitales · datos guardados localmente en este navegador</footer>
+</div>
+
+<script>
+/* ============ INDICATOR SCHEMA ============ */
+const SECTIONS = [
+  { key:'socios', title:'Socios', fields:[
+    {id:'socios_inicio', label:'Socios activos (inicio)'},
+    {id:'socios_final', label:'Socios activos (final)'},
+  ]},
+  { key:'ventas', title:'Ventas', fields:[
+    {id:'ventas_total', label:'Ventas totales'},
+    {id:'ventas_agendadas', label:'Ventas agendadas'},
+    {id:'ventas_no_agendadas', label:'Ventas no agendadas'},
+  ]},
+  { key:'debito', title:'Débito automático', fields:[
+    {id:'debito_inicio', label:'Débitos (inicio)'},
+    {id:'debito_final', label:'Débitos (final)'},
+  ]},
+  { key:'bajas', title:'Bajas y suspensiones', fields:[
+    {id:'bajas_total', label:'Bajas totales'},
+    {id:'bajas_solicitud', label:'Bajas por solicitud'},
+    {id:'bajas_traspaso', label:'Bajas por traspaso'},
+    {id:'bajas_deuda', label:'Bajas por deuda acumulada'},
+    {id:'suspensiones', label:'Suspensiones'},
+    {id:'altas_traspaso', label:'Altas por traspaso'},
+  ]},
+  { key:'visitas', title:'Visitas', fields:[
+    {id:'visitas_total', label:'Visitas totales'},
+    {id:'visitas_agendadas', label:'Visitas agendadas'},
+    {id:'clases_invitacion', label:'Clases de invitación'},
+    {id:'asistencia_invitacion', label:'Asistencia a invitación'},
+  ]},
+  { key:'referidos', title:'Referidos', fields:[
+    {id:'referidos', label:'Referidos'},
+    {id:'referidos_agendados', label:'Agendados'},
+    {id:'referidos_asistencias', label:'Asistencias'},
+    {id:'referidos_ventas', label:'Ventas por referidos'},
+  ]},
+  { key:'cobranza', title:'Cobranza (tarjetas)', fields:[
+    {id:'rechazo_visa_cant', label:'Rechazos VISA (cant.)'},
+    {id:'rechazo_visa_monto', label:'Rechazos VISA ($)', currency:true},
+    {id:'rechazo_master_cant', label:'Rechazos Mastercard (cant.)'},
+    {id:'rechazo_master_monto', label:'Rechazos Mastercard ($)', currency:true},
+    {id:'deuda_total', label:'Deuda total ($)', currency:true},
+    {id:'deuda_pagada', label:'Deuda cobrada ($)', currency:true},
+  ]},
+];
+const ALL_FIELDS = SECTIONS.flatMap(s=>s.fields);
+const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+const MONTHS_SHORT = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+
+/* ============ STATE ============ */
+const STORAGE_KEY = 'signos_vitales_data_v1';
+let state = loadState();
+
+function defaultState(){
+  return {
+    sedes: ['Studio','Impacto','Active'],
+    data: {}, // data[sede][YYYY-MM] = { field: number }
+  };
+}
+function loadState(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(!raw) return defaultState();
+    const parsed = JSON.parse(raw);
+    if(!parsed.sedes || !parsed.data) return defaultState();
+    return parsed;
+  }catch(e){ return defaultState(); }
+}
+function saveState(){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+let currentSede = state.sedes[0];
+let currentYear = new Date().getFullYear();
+let currentMonthIdx = new Date().getMonth(); // 0-11
+
+function monthKey(year, idx){ return `${year}-${String(idx+1).padStart(2,'0')}`; }
+function getEntry(sede, year, idx){
+  const k = monthKey(year, idx);
+  return (state.data[sede] && state.data[sede][k]) || {};
+}
+function setEntry(sede, year, idx, values){
+  const k = monthKey(year, idx);
+  if(!state.data[sede]) state.data[sede] = {};
+  state.data[sede][k] = values;
+  saveState();
+}
+function fmtNum(n){
+  if(n===undefined||n===null||n==='') return '—';
+  return Number(n).toLocaleString('es-AR');
+}
+function fmtCurrency(n){
+  if(n===undefined||n===null||n==='') return '—';
+  return '$' + Number(n).toLocaleString('es-AR');
+}
+
+/* ============ YEAR SELECT ============ */
+function populateYearSelect(){
+  const sel = document.getElementById('yearSelect');
+  sel.innerHTML='';
+  const thisYear = new Date().getFullYear();
+  for(let y=thisYear-3; y<=thisYear+1; y++){
+    const opt = document.createElement('option');
+    opt.value=y; opt.textContent=y;
+    if(y===currentYear) opt.selected=true;
+    sel.appendChild(opt);
+  }
+  sel.addEventListener('change', ()=>{ currentYear=parseInt(sel.value); renderAll(); });
+}
+
+/* ============ SEDE TABS ============ */
+function renderSedeTabs(){
+  const wrap = document.getElementById('sedeTabs');
+  wrap.innerHTML='';
+  state.sedes.forEach(sede=>{
+    const btn = document.createElement('button');
+    btn.className = 'sede-tab' + (sede===currentSede?' active':'');
+    btn.textContent = sede;
+    btn.addEventListener('click', ()=>{ currentSede=sede; renderAll(); });
+    wrap.appendChild(btn);
+  });
+}
+
+/* ============ NAV ============ */
+document.querySelectorAll('.nav-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('view-'+btn.dataset.view).classList.add('active');
+    if(btn.dataset.view==='sedes') renderSedeManage();
+  });
+});
+
+/* ============ MONTH SELECTS ============ */
+function buildMonthOptions(select, onChange){
+  select.innerHTML='';
+  MONTHS.forEach((m,idx)=>{
+    const opt = document.createElement('option');
+    opt.value=idx; opt.textContent=m;
+    if(idx===currentMonthIdx) opt.selected=true;
+    select.appendChild(opt);
+  });
+  select.onchange = ()=>{ currentMonthIdx=parseInt(select.value); onChange(); };
+}
+
+/* ============ HERO / KPIs ============ */
+function computeDelta(curr, prev){
+  if(curr===undefined||prev===undefined||prev===null||prev===0) return null;
+  return ((curr-prev)/Math.abs(prev))*100;
+}
+function deltaHtml(delta){
+  if(delta===null||isNaN(delta)) return '<div class="delta flat">sin dato previo</div>';
+  const cls = delta>0.5?'up':(delta<-0.5?'down':'flat');
+  const sign = delta>0?'+':'';
+  return `<div class="delta ${cls}">${sign}${delta.toFixed(1)}% vs. mes anterior</div>`;
+}
+
+function renderHero(){
+  const cur = getEntry(currentSede, currentYear, currentMonthIdx);
+  const prevIdx = currentMonthIdx===0?11:currentMonthIdx-1;
+  const prevYear = currentMonthIdx===0?currentYear-1:currentYear;
+  const prev = getEntry(currentSede, prevYear, prevIdx);
+
+  const netChange = (n(cur.socios_final)) - (n(cur.socios_inicio));
+  const bajaRate = n(cur.socios_inicio) ? (n(cur.bajas_total)/n(cur.socios_inicio)*100) : null;
+  const debitoShare = n(cur.socios_final) ? (n(cur.debito_final)/n(cur.socios_final)*100) : null;
+  const conv = n(cur.visitas_total) ? (n(cur.ventas_total)/n(cur.visitas_total)*100) : null;
+
+  const stats = [
+    { label:'Socios activos', val: fmtNum(cur.socios_final), delta: computeDelta(n(cur.socios_final), n(prev.socios_final)) },
+    { label:'Variación neta', val: (cur.socios_final!==undefined&&cur.socios_inicio!==undefined)?(netChange>=0?'+':'')+netChange:'—', deltaHtml: null },
+    { label:'Tasa de bajas', val: bajaRate!==null?bajaRate.toFixed(1)+'%':'—', deltaHtml:null },
+    { label:'% en débito automático', val: debitoShare!==null?debitoShare.toFixed(1)+'%':'—', deltaHtml:null },
+    { label:'Conversión visitas → venta', val: conv!==null?conv.toFixed(1)+'%':'—', deltaHtml:null },
+  ];
+
+  const wrap = document.getElementById('heroStats');
+  wrap.innerHTML = stats.map(s=>`
+    <div class="hstat">
+      <div class="label">${s.label}</div>
+      <div class="val">${s.val}</div>
+      ${s.delta!==undefined ? deltaHtml(s.delta) : '<div class="delta flat">&nbsp;</div>'}
+    </div>
+  `).join('');
+}
+function n(v){ return (v===undefined||v===null||v==='')?0:Number(v); }
+
+let pulseChartInstance=null;
+function renderPulseChart(){
+  const labels = [];
+  const values = [];
+  for(let i=0;i<=currentMonthIdx;i++){
+    const e = getEntry(currentSede, currentYear, i);
+    labels.push(MONTHS_SHORT[i]);
+    values.push(e.socios_final!==undefined ? Number(e.socios_final) : null);
+  }
+  const ctx = document.getElementById('pulseChart').getContext('2d');
+  if(pulseChartInstance) pulseChartInstance.destroy();
+  const gradient = ctx.createLinearGradient(0,0,0,120);
+  gradient.addColorStop(0, 'rgba(61,220,151,0.35)');
+  gradient.addColorStop(1, 'rgba(61,220,151,0)');
+  pulseChartInstance = new Chart(ctx, {
+    type:'line',
+    data:{ labels, datasets:[{
+      data: values, borderColor:'#3DDC97', borderWidth:2,
+      backgroundColor:gradient, fill:true, tension:0.35,
+      pointRadius:0, pointHoverRadius:4, pointBackgroundColor:'#3DDC97',
+      spanGaps:true,
+    }]},
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{display:false}, tooltip:{
+        backgroundColor:'#1E252C', titleColor:'#8B96A3', bodyColor:'#EDF0F2',
+        borderColor:'#2A323B', borderWidth:1, padding:10,
+        callbacks:{ label: (c)=> ' Socios activos: '+fmtNum(c.parsed.y) }
+      }},
+      scales:{
+        x:{ grid:{display:false}, ticks:{color:'#5B6570', font:{family:'IBM Plex Mono', size:10}} },
+        y:{ display:false }
+      }
+    }
+  });
+}
+
+/* ============ KPI GRID ============ */
+function renderKpiGrid(){
+  const cur = getEntry(currentSede, currentYear, currentMonthIdx);
+  const cards = [
+    {label:'Ventas totales', val: fmtNum(cur.ventas_total), sub: `Agendadas ${fmtNum(cur.ventas_agendadas)} · No agendadas ${fmtNum(cur.ventas_no_agendadas)}`},
+    {label:'Bajas totales', val: fmtNum(cur.bajas_total), sub: `Solicitud ${fmtNum(cur.bajas_solicitud)} · Traspaso ${fmtNum(cur.bajas_traspaso)} · Deuda ${fmtNum(cur.bajas_deuda)}`},
+    {label:'Débito automático (final)', val: fmtNum(cur.debito_final), sub: `Inicio de mes: ${fmtNum(cur.debito_inicio)}`},
+    {label:'Suspensiones', val: fmtNum(cur.suspensiones), sub: `Altas por traspaso: ${fmtNum(cur.altas_traspaso)}`},
+    {label:'Visitas totales', val: fmtNum(cur.visitas_total), sub: `Agendadas ${fmtNum(cur.visitas_agendadas)}`},
+    {label:'Clases de invitación', val: fmtNum(cur.clases_invitacion), sub: `Asistencia: ${fmtNum(cur.asistencia_invitacion)}`},
+    {label:'Referidos', val: fmtNum(cur.referidos), sub: `Ventas por referidos: ${fmtNum(cur.referidos_ventas)}`},
+    {label:'Rechazos VISA', val: fmtNum(cur.rechazo_visa_cant), sub: fmtCurrency(cur.rechazo_visa_monto)},
+    {label:'Rechazos Mastercard', val: fmtNum(cur.rechazo_master_cant), sub: fmtCurrency(cur.rechazo_master_monto)},
+    {label:'Deuda total', val: fmtCurrency(cur.deuda_total), sub: `Cobrada: ${fmtCurrency(cur.deuda_pagada)}`},
+  ];
+  document.getElementById('kpiGrid').innerHTML = cards.map(c=>`
+    <div class="kpi-card">
+      <div class="label">${c.label}</div>
+      <div class="value">${c.val}</div>
+      <div class="sub">${c.sub}</div>
+    </div>
+  `).join('');
+}
+
+/* ============ CHARTS ============ */
+let charts = {};
+function destroyChart(key){ if(charts[key]){ charts[key].destroy(); delete charts[key]; } }
+
+function yearSeries(field){
+  const arr=[];
+  for(let i=0;i<12;i++){
+    const e = getEntry(currentSede, currentYear, i);
+    arr.push(e[field]!==undefined ? Number(e[field]) : null);
+  }
+  return arr;
+}
+
+function baseOptions(extra={}){
+  return Object.assign({
+    responsive:true, maintainAspectRatio:false,
+    plugins:{ legend:{ labels:{ color:'#8B96A3', font:{family:'Inter',size:11}, boxWidth:10 } },
+      tooltip:{ backgroundColor:'#1E252C', titleColor:'#8B96A3', bodyColor:'#EDF0F2', borderColor:'#2A323B', borderWidth:1, padding:10 } },
+    scales:{
+      x:{ grid:{color:'#1E252C'}, ticks:{color:'#5B6570', font:{family:'IBM Plex Mono', size:10}} },
+      y:{ grid:{color:'#1E252C'}, ticks:{color:'#5B6570', font:{family:'IBM Plex Mono', size:10}} }
+    }
+  }, extra);
+}
+
+function renderCharts(){
+  destroyChart('vb'); destroyChart('deb'); destroyChart('vis'); destroyChart('deuda');
+
+  charts.vb = new Chart(document.getElementById('chartVentasBajas'), {
+    type:'bar',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Ventas', data:yearSeries('ventas_total'), backgroundColor:'#3DDC97', borderRadius:4},
+      {label:'Bajas', data:yearSeries('bajas_total'), backgroundColor:'#FF6B5E', borderRadius:4},
+    ]},
+    options: baseOptions()
+  });
+
+  charts.deb = new Chart(document.getElementById('chartDebito'), {
+    type:'line',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Débito (final)', data:yearSeries('debito_final'), borderColor:'#8B85F5', backgroundColor:'rgba(139,133,245,0.15)', fill:true, tension:0.3, pointRadius:2, spanGaps:true},
+    ]},
+    options: baseOptions()
+  });
+
+  charts.vis = new Chart(document.getElementById('chartVisitas'), {
+    type:'bar',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Visitas', data:yearSeries('visitas_total'), backgroundColor:'#2A323B', borderRadius:4},
+      {label:'Ventas', data:yearSeries('ventas_total'), backgroundColor:'#3DDC97', borderRadius:4, type:'line', borderWidth:2, tension:.3, yAxisID:'y'},
+    ]},
+    options: baseOptions()
+  });
+
+  charts.deuda = new Chart(document.getElementById('chartDeuda'), {
+    type:'bar',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Deuda total', data:yearSeries('deuda_total'), backgroundColor:'#FFB020', borderRadius:4},
+      {label:'Deuda cobrada', data:yearSeries('deuda_pagada'), backgroundColor:'#3DDC97', borderRadius:4},
+    ]},
+    options: baseOptions()
+  });
+}
+
+function renderCompareChart(){
+  destroyChart('cmp');
+  const field = 'socios_final';
+  const labels = state.sedes;
+  const data = state.sedes.map(s=>{
+    const e = getEntry(s, currentYear, currentMonthIdx);
+    return e[field]!==undefined?Number(e[field]):0;
+  });
+  charts.cmp = new Chart(document.getElementById('chartCompare'), {
+    type:'bar',
+    data:{ labels, datasets:[
+      {label:'Socios activos (final de mes)', data, backgroundColor:['#3DDC97','#8B85F5','#FFB020'], borderRadius:6},
+    ]},
+    options: baseOptions({ plugins:{ legend:{display:false}, tooltip:baseOptions().plugins.tooltip }, indexAxis:'y' })
+  });
+}
+
+/* ============ CARGA MANUAL ============ */
+function renderEntryForm(){
+  document.getElementById('cargaSedeLabel').textContent = currentSede;
+  const form = document.getElementById('entryForm');
+  const cur = getEntry(currentSede, currentYear, currentMonthIdx);
+  form.innerHTML = SECTIONS.map(sec=>`
+    <div class="field-group">
+      <div class="field-group-title">${sec.title}</div>
+      <div class="field-row">
+        ${sec.fields.map(f=>`
+          <div class="field">
+            <label for="f_${f.id}">${f.label}</label>
+            <input type="number" step="any" id="f_${f.id}" name="${f.id}" value="${cur[f.id]!==undefined?cur[f.id]:''}" placeholder="0">
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+document.getElementById('entryForm').addEventListener('submit', (e)=>{
+  e.preventDefault();
+  const values = {};
+  ALL_FIELDS.forEach(f=>{
+    const el = document.getElementById('f_'+f.id);
+    if(el.value!=='') values[f.id] = Number(el.value);
+  });
+  setEntry(currentSede, currentYear, currentMonthIdx, values);
+  const msg = document.getElementById('saveMsg');
+  msg.classList.add('show');
+  setTimeout(()=>msg.classList.remove('show'), 1800);
+  renderAll();
+});
+document.getElementById('clearMonthBtn').addEventListener('click', ()=>{
+  document.querySelectorAll('#entryForm input').forEach(i=>i.value='');
+});
+
+/* ============ SEDES MANAGE ============ */
+function renderSedeManage(){
+  const wrap = document.getElementById('sedeManageList');
+  wrap.innerHTML = state.sedes.map(s=>`
+    <div class="field">
+      <label>Sede</label>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input type="text" value="${s}" data-orig="${s}" class="sedeNameInput" style="flex:1;">
+        <button class="btn btn-ghost" data-remove="${s}" style="padding:9px 12px;">Eliminar</button>
+      </div>
+    </div>
+  `).join('');
+  wrap.querySelectorAll('.sedeNameInput').forEach(inp=>{
+    inp.addEventListener('change', ()=>{
+      const orig = inp.dataset.orig;
+      const val = inp.value.trim();
+      if(!val || val===orig) return;
+      if(state.sedes.includes(val)){ alert('Ya existe una sede con ese nombre.'); inp.value=orig; return; }
+      const idx = state.sedes.indexOf(orig);
+      state.sedes[idx]=val;
+      if(state.data[orig]){ state.data[val]=state.data[orig]; delete state.data[orig]; }
+      if(currentSede===orig) currentSede=val;
+      saveState(); renderAll(); renderSedeManage();
+    });
+  });
+  wrap.querySelectorAll('[data-remove]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const s = btn.dataset.remove;
+      if(state.sedes.length<=1){ alert('Tiene que quedar al menos una sede.'); return; }
+      if(!confirm(`¿Eliminar la sede "${s}" y todos sus datos cargados?`)) return;
+      state.sedes = state.sedes.filter(x=>x!==s);
+      delete state.data[s];
+      if(currentSede===s) currentSede=state.sedes[0];
+      saveState(); renderAll(); renderSedeManage();
+    });
+  });
+}
+document.getElementById('addSedeBtn').addEventListener('click', ()=>{
+  const inp = document.getElementById('newSedeInput');
+  const val = inp.value.trim();
+  if(!val) return;
+  if(state.sedes.includes(val)){ alert('Ya existe una sede con ese nombre.'); return; }
+  state.sedes.push(val);
+  saveState(); inp.value='';
+  renderAll(); renderSedeManage();
+});
+
+/* ============ EXCEL TEMPLATE / IMPORT / EXPORT ============ */
+const EXCEL_HEADERS = ['Sede','Año','Mes', ...ALL_FIELDS.map(f=>f.label)];
+const MONTH_NAME_TO_IDX = {};
+MONTHS.forEach((m,i)=>{ MONTH_NAME_TO_IDX[m.toLowerCase()]=i; MONTH_NAME_TO_IDX[MONTHS_SHORT[i].toLowerCase()]=i; });
+
+function buildTemplateWorkbook(includeData){
+  const wb = XLSX.utils.book_new();
+  state.sedes.forEach(sede=>{
+    const rows = [EXCEL_HEADERS];
+    if(includeData){
+      const sedeData = state.data[sede] || {};
+      Object.keys(sedeData).sort().forEach(k=>{
+        const [year, monthNum] = k.split('-');
+        const idx = parseInt(monthNum)-1;
+        const e = sedeData[k];
+        rows.push([sede, year, MONTHS[idx], ...ALL_FIELDS.map(f=> e[f.id]!==undefined?e[f.id]:'')]);
+      });
+    } else {
+      // one example-ish blank row
+      rows.push([sede, new Date().getFullYear(), MONTHS[0], ...ALL_FIELDS.map(()=>'')]);
+    }
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = EXCEL_HEADERS.map((h,i)=>({wch: i<3?12:22}));
+    XLSX.utils.book_append_sheet(wb, ws, sede.substring(0,31));
+  });
+  return wb;
+}
+document.getElementById('downloadTemplateBtn').addEventListener('click', ()=>{
+  const wb = buildTemplateWorkbook(false);
+  XLSX.writeFile(wb, 'plantilla_indicadores_sedes.xlsx');
+});
+document.getElementById('exportDataBtn').addEventListener('click', ()=>{
+  const wb = buildTemplateWorkbook(true);
+  XLSX.writeFile(wb, `indicadores_sedes_export.xlsx`);
+});
+
+function labelToFieldId(label){
+  const f = ALL_FIELDS.find(f=>f.label.trim().toLowerCase()===String(label).trim().toLowerCase());
+  return f?f.id:null;
+}
+
+function handleExcelFile(file){
+  const log = document.getElementById('importLog');
+  log.className='import-log'; log.textContent='Leyendo archivo...';
+  const reader = new FileReader();
+  reader.onload = (evt)=>{
+    try{
+      const wb = XLSX.read(evt.target.result, {type:'array'});
+      let importedRows=0, newSedes=0, skipped=0;
+      const errors=[];
+      wb.SheetNames.forEach(sheetName=>{
+        const ws = wb.Sheets[sheetName];
+        const rows = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
+        if(rows.length<2) return;
+        const header = rows[0].map(h=>String(h).trim());
+        const sedeColIdx = header.findIndex(h=>h.toLowerCase()==='sede');
+        const yearColIdx = header.findIndex(h=>h.toLowerCase()==='año'||h.toLowerCase()==='ano');
+        const monthColIdx = header.findIndex(h=>h.toLowerCase()==='mes');
+        if(sedeColIdx===-1||yearColIdx===-1||monthColIdx===-1){
+          errors.push(`Hoja "${sheetName}": no encontré columnas Sede/Año/Mes, se omite.`);
+          return;
+        }
+        const fieldColMap = {};
+        header.forEach((h,i)=>{
+          const fid = labelToFieldId(h);
+          if(fid) fieldColMap[fid]=i;
+        });
+        for(let r=1;r<rows.length;r++){
+          const row = rows[r];
+          if(!row || row.every(c=>c===''||c===undefined)) continue;
+          const sede = String(row[sedeColIdx]||'').trim();
+          const year = parseInt(row[yearColIdx]);
+          const monthRaw = String(row[monthColIdx]||'').trim().toLowerCase();
+          const monthIdx = MONTH_NAME_TO_IDX[monthRaw] !== undefined ? MONTH_NAME_TO_IDX[monthRaw] : (parseInt(monthRaw)-1);
+          if(!sede || isNaN(year) || monthIdx===undefined || monthIdx<0 || monthIdx>11){ skipped++; continue; }
+          if(!state.sedes.includes(sede)){ state.sedes.push(sede); newSedes++; }
+          const values = {};
+          Object.entries(fieldColMap).forEach(([fid, colIdx])=>{
+            const v = row[colIdx];
+            if(v!==''&&v!==undefined&&!isNaN(Number(v))) values[fid]=Number(v);
+          });
+          setEntry(sede, year, monthIdx, values);
+          importedRows++;
+        }
+      });
+      saveState();
+      let msg = `Importación completa: ${importedRows} mes(es) cargado(s).`;
+      if(newSedes) msg += ` ${newSedes} sede(s) nueva(s) detectada(s).`;
+      if(skipped) msg += ` ${skipped} fila(s) omitida(s) por datos incompletos.`;
+      if(errors.length) msg += '\n' + errors.join('\n');
+      log.className = 'import-log ' + (importedRows>0?'ok':'err');
+      log.textContent = msg;
+      renderAll();
+    }catch(err){
+      log.className='import-log err';
+      log.textContent='Error al leer el archivo: '+err.message;
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+dropzone.addEventListener('click', ()=>fileInput.click());
+fileInput.addEventListener('change', ()=>{
+  if(fileInput.files[0]){
+    document.getElementById('fname').textContent = fileInput.files[0].name;
+    handleExcelFile(fileInput.files[0]);
+  }
+});
+['dragover','dragenter'].forEach(evt=>dropzone.addEventListener(evt, e=>{e.preventDefault();dropzone.classList.add('drag');}));
+['dragleave','drop'].forEach(evt=>dropzone.addEventListener(evt, e=>{e.preventDefault();dropzone.classList.remove('drag');}));
+dropzone.addEventListener('drop', e=>{
+  const file = e.dataTransfer.files[0];
+  if(file){ document.getElementById('fname').textContent=file.name; handleExcelFile(file); }
+});
+
+/* ============ JSON BACKUP ============ */
+document.getElementById('exportJsonBtn').addEventListener('click', ()=>{
+  const blob = new Blob([JSON.stringify(state, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href=url; a.download=`signos_vitales_backup_${new Date().toISOString().slice(0,10)}.json`;
+  a.click(); URL.revokeObjectURL(url);
+});
+const dropzoneJson = document.getElementById('dropzoneJson');
+const jsonInput = document.getElementById('jsonInput');
+dropzoneJson.addEventListener('click', ()=>jsonInput.click());
+function handleJsonFile(file){
+  const reader = new FileReader();
+  reader.onload = (evt)=>{
+    try{
+      const parsed = JSON.parse(evt.target.result);
+      if(!parsed.sedes || !parsed.data) throw new Error('Formato de backup inválido.');
+      if(!confirm('Esto va a reemplazar todos los datos actuales. ¿Continuar?')) return;
+      state = parsed;
+      saveState();
+      currentSede = state.sedes[0];
+      renderAll();
+      alert('Backup restaurado correctamente.');
+    }catch(err){
+      alert('No se pudo leer el backup: '+err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+jsonInput.addEventListener('change', ()=>{
+  if(jsonInput.files[0]){ document.getElementById('fnameJson').textContent=jsonInput.files[0].name; handleJsonFile(jsonInput.files[0]); }
+});
+['dragover','dragenter'].forEach(evt=>dropzoneJson.addEventListener(evt, e=>{e.preventDefault();dropzoneJson.classList.add('drag');}));
+['dragleave','drop'].forEach(evt=>dropzoneJson.addEventListener(evt, e=>{e.preventDefault();dropzoneJson.classList.remove('drag');}));
+dropzoneJson.addEventListener('drop', e=>{
+  const file = e.dataTransfer.files[0];
+  if(file){ document.getElementById('fnameJson').textContent=file.name; handleJsonFile(file); }
+});
+
+/* ============ RENDER ALL ============ */
+function renderAll(){
+  renderSedeTabs();
+  renderHero();
+  renderPulseChart();
+  buildMonthOptions(document.getElementById('dashMonthSelect'), ()=>{ renderHero(); renderPulseChart(); renderKpiGrid(); renderCharts(); renderCompareChart(); });
+  buildMonthOptions(document.getElementById('cargaMonthSelect'), ()=>{ renderEntryForm(); });
+  document.getElementById('dashMonthSelect').value = currentMonthIdx;
+  document.getElementById('cargaMonthSelect').value = currentMonthIdx;
+  renderKpiGrid();
+  renderCharts();
+  renderCompareChart();
+  renderEntryForm();
+}
+
+populateYearSelect();
+renderAll();
+</script>
+</body>
+</html>
