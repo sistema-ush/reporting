@@ -397,12 +397,13 @@ const MONTHS_SHORT = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct
 /* ============ STATE ============ */
 const STORAGE_KEY = 'signos_vitales_data_v1';
 let state = defaultState();
-let saving = false, pendingSave = false;
+let saving = false, pendingSave = false, lastLocalSaveAt = 0;
 
 function defaultState(){
   return {
     sedes: ['Studio','Impacto','Active'],
     data: {}, // data[sede][YYYY-MM] = { field: number }
+    updatedAt: 0,
   };
 }
 async function loadState(){
@@ -411,22 +412,28 @@ async function loadState(){
     if(!res || !res.value) return defaultState();
     const parsed = JSON.parse(res.value);
     if(!parsed.sedes || !parsed.data) return defaultState();
+    if(!parsed.updatedAt) parsed.updatedAt = 0;
     return parsed;
   }catch(e){ return defaultState(); }
 }
 async function saveState(){
   // simple queue so overlapping saves don't race
-  if(saving){ pendingSave = true; return; }
+  if(saving){ pendingSave = true; return true; }
   saving = true;
+  let ok = true;
   try{
+    state.updatedAt = Date.now();
     await window.storage.set(STORAGE_KEY, JSON.stringify(state), true);
+    lastLocalSaveAt = state.updatedAt;
   }catch(e){
     console.error('Error al guardar', e);
     showSyncError();
+    ok = false;
   }finally{
     saving = false;
     if(pendingSave){ pendingSave = false; saveState(); }
   }
+  return ok;
 }
 function showSyncError(){
   const el = document.getElementById('syncStatus');
@@ -870,13 +877,13 @@ function handleExcelFile(file){
         }
       });
       log.textContent = 'Sincronizando...';
-      await saveState();
-      showSyncOk();
+      const ok = await saveState();
+      if(ok){ showSyncOk(); } else { errors.push('El guardado falló — probá de nuevo.'); }
       let msg = `Importación completa: ${importedRows} mes(es) cargado(s).`;
       if(newSedes) msg += ` ${newSedes} sede(s) nueva(s) detectada(s).`;
       if(skipped) msg += ` ${skipped} fila(s) omitida(s) por datos incompletos.`;
       if(errors.length) msg += '\n' + errors.join('\n');
-      log.className = 'import-log ' + (importedRows>0?'ok':'err');
+      log.className = 'import-log ' + (importedRows>0 && ok?'ok':'err');
       log.textContent = msg;
       renderAll();
     }catch(err){
@@ -960,18 +967,24 @@ function renderAll(){
 async function init(){
   populateYearSelect();
   state = await loadState();
+  lastLocalSaveAt = state.updatedAt || 0;
   if(!state.sedes.includes(currentSede)) currentSede = state.sedes[0];
   renderAll();
   document.getElementById('loadingOverlay').style.display='none';
 
   // Poll periodically so changes made from other devices show up here too.
-  // Only refresh when the user isn't mid-typing in the entry form.
+  // Skip while typing, while a save is in flight, or if the fetched copy
+  // is not actually newer than what we already have (avoids clobbering a
+  // just-made local change with a stale read).
   setInterval(async ()=>{
     const activeInForm = document.activeElement && document.activeElement.closest('#entryForm');
     if(activeInForm) return;
+    if(saving || pendingSave) return;
     try{
       const fresh = await loadState();
+      if((fresh.updatedAt||0) < lastLocalSaveAt) return; // stale read, ignore
       state = fresh;
+      lastLocalSaveAt = state.updatedAt || lastLocalSaveAt;
       if(!state.sedes.includes(currentSede)) currentSede = state.sedes[0];
       renderAll();
       showSyncOk();
