@@ -197,6 +197,7 @@
     </div>
     <button class="logout" id="changeSedeBtn">Cambiar sede</button>
   </div>
+  <div id="syncStatus" style="text-align:right;font-size:11px;margin:-14px 0 14px;min-height:14px;"></div>
 
   <div class="tabs">
     <div class="tab active" data-tab="fichaje">Fichaje</div>
@@ -324,21 +325,21 @@
 <script>
 (function(){
   const SEDES = [
-    { key: "impacto", name: "IMPACTO", mark: "I" },
-    { key: "studio",  name: "STUDIO",  mark: "S" },
-    { key: "active",  name: "ACTIVE",  mark: "A" }
+    { key: "impacto", name: "IMPACTO", mark: "I", binId: "6a7c7eacda38895dfedadd75" },
+    { key: "studio",  name: "STUDIO",  mark: "S", binId: "6a7c7e47da38895dfedadbb7" },
+    { key: "active",  name: "ACTIVE",  mark: "A", binId: "6a7c7ec9f5f4af5e290c5c32" }
   ];
   const DEFAULT_PASS = "time2026";
+  const JSONBIN_KEY = "$2a$10$sknZPUMRp0HxHjOY160/m.ItyY7uvx3GKjpmBM2bWBAL8a0o0inwK";
 
   let selectedSede = null; // sede object from SEDES
-  function STAFF_KEY(){ return selectedSede.key + "-staff-list"; }
-  function RECORDS_KEY(){ return selectedSede.key + "-records"; }
-  function PASS_KEY(){ return selectedSede.key + "-admin-pass"; }
 
   let staff = [];      // {id, name, rate, pin}
   let records = [];    // {id, staffId, fecha (YYYY-MM-DD), entrada (ISO), salida (ISO|null)}
   let adminUnlocked = false;
   let session = null;  // logged-in staff id (Fichaje / Mis Horas)
+  let currentPass = DEFAULT_PASS;
+  let dataReady = false;
 
   function genPin(){
     let pin;
@@ -356,43 +357,74 @@
   function fmtHours(h){ return h.toFixed(2).replace(".00","").replace(/(\.\d)0$/,"$1") + " hs"; }
   function fmtMoney(n){ return "$" + n.toLocaleString("es-AR", {maximumFractionDigits:0}); }
 
+  // ---------- JSONBIN.IO SYNC ----------
+  function binUrl(){ return `https://api.jsonbin.io/v3/b/${selectedSede.binId}`; }
+
   async function loadAll(){
+    dataReady = false;
+    setSyncStatus("loading");
     try{
-      const s = await window.storage.get(STAFF_KEY(), true);
-      staff = s ? JSON.parse(s.value) : [];
-    }catch(e){ staff = []; }
+      const res = await fetch(binUrl() + "/latest", {
+        method: "GET",
+        headers: { "X-Master-Key": JSONBIN_KEY }
+      });
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      const json = await res.json();
+      const record = json.record || {};
+      staff = Array.isArray(record.staff) ? record.staff : [];
+      records = Array.isArray(record.records) ? record.records : [];
+      currentPass = record.adminPass || DEFAULT_PASS;
 
-    let needsSave = false;
-    staff.forEach(s=>{
-      if(!s.pin){ s.pin = genPin(); needsSave = true; }
-      if(typeof s.rate !== "number"){ s.rate = parseFloat(s.rate) || 0; needsSave = true; }
-    });
-    if(needsSave) await saveStaff();
+      let needsSave = false;
+      staff.forEach(s=>{
+        if(!s.pin){ s.pin = genPin(); needsSave = true; }
+        if(typeof s.rate !== "number"){ s.rate = parseFloat(s.rate) || 0; needsSave = true; }
+      });
 
-    try{
-      const r = await window.storage.get(RECORDS_KEY(), true);
-      records = r ? JSON.parse(r.value) : [];
-    }catch(e){ records = []; }
+      dataReady = true;
+      setSyncStatus("ok");
+      if(needsSave) await pushData();
+    }catch(e){
+      console.error("Error cargando datos", e);
+      staff = []; records = []; currentPass = DEFAULT_PASS;
+      dataReady = false;
+      setSyncStatus("error");
+    }
     renderFichaje();
     renderHoras();
     if(adminUnlocked) renderAdminPanel();
   }
 
-  async function saveStaff(){
-    try{ await window.storage.set(STAFF_KEY(), JSON.stringify(staff), true); }catch(e){ console.error("Error guardando staff", e); }
-  }
-  async function saveRecords(){
-    try{ await window.storage.set(RECORDS_KEY(), JSON.stringify(records), true); }catch(e){ console.error("Error guardando registros", e); }
-  }
-  async function getPass(){
+  async function pushData(){
     try{
-      const p = await window.storage.get(PASS_KEY(), true);
-      return p ? p.value : DEFAULT_PASS;
-    }catch(e){ return DEFAULT_PASS; }
+      const res = await fetch(binUrl(), {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Master-Key": JSONBIN_KEY
+        },
+        body: JSON.stringify({ staff, records, adminPass: currentPass })
+      });
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      setSyncStatus("ok");
+    }catch(e){
+      console.error("Error guardando datos", e);
+      setSyncStatus("error");
+    }
   }
-  async function setPass(newPass){
-    try{ await window.storage.set(PASS_KEY(), newPass, true); }catch(e){ console.error(e); }
+
+  function setSyncStatus(state){
+    const el = $("#syncStatus");
+    if(!el) return;
+    if(state==="loading"){ el.textContent = "Sincronizando…"; el.style.color = "var(--muted)"; }
+    else if(state==="ok"){ el.textContent = ""; }
+    else if(state==="error"){ el.textContent = "⚠ Sin conexión con el servidor"; el.style.color = "var(--warn)"; }
   }
+
+  async function saveStaff(){ await pushData(); }
+  async function saveRecords(){ await pushData(); }
+  async function getPass(){ return currentPass; }
+  async function setPass(newPass){ currentPass = newPass; await pushData(); }
 
   // ---------- SEDE SELECTOR ----------
   function renderSedeGrid(){
@@ -517,15 +549,22 @@
   }
 
   $("#pinLoginBtn").addEventListener("click", ()=>{
+    if(!dataReady){
+      $("#pinError").textContent = "Conectando con el servidor, esperá un momento…";
+      $("#pinError").style.display = "block";
+      return;
+    }
     const pin = $("#pinInput").value.trim();
     const match = staff.find(s=>s.pin===pin);
     if(match){
       session = match.id;
       $("#pinInput").value = "";
+      $("#pinError").textContent = "Código incorrecto";
       $("#pinError").style.display = "none";
       renderFichaje();
       renderHoras();
     } else {
+      $("#pinError").textContent = "Código incorrecto";
       $("#pinError").style.display = "block";
     }
   });
