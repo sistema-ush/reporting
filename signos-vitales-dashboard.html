@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Signos Vitales · Panel de Sedes</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -26,6 +26,7 @@
 }
 *{box-sizing:border-box;margin:0;padding:0;}
 body{
+  padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
   background:var(--bg);
   color:var(--text);
   font-family:'Inter',sans-serif;
@@ -366,6 +367,7 @@ const SECTIONS = [
     {id:'rechazo_master_cant', label:'Rechazos Mastercard (cant.)'},
     {id:'rechazo_master_monto', label:'Rechazos Mastercard ($)', currency:true},
     {id:'deuda_total', label:'Deuda total ($)', currency:true},
+    {id:'cuotas_recuperadas', label:'Cantidad de cuotas recuperadas'},
     {id:'deuda_pagada', label:'Deuda cobrada ($)', currency:true},
   ]},
 ];
@@ -393,7 +395,30 @@ function loadState(){
   }catch(e){ return defaultState(); }
 }
 function saveState(){
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){ console.warn('No se pudo guardar', e); }
+}
+async function saveFile(filename, data){
+  try{
+    const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+    if(!dl){
+      // Fuera de claude.ai (por ejemplo, en el repositorio): descarga directa del navegador
+      const blob = data instanceof Blob ? data : new Blob([data]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url), 1000);
+      return;
+    }
+    await dl.save({filename, data});
+  }catch(err){
+    if(err && err.code==='declined') return;
+    alert('No se pudo descargar el archivo' + (err && err.message ? ': '+err.message : '.'));
+  }
+}
+function saveWorkbook(wb, filename){
+  const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+  saveFile(filename, new Blob([buf]));
 }
 
 let currentSede = state.sedes[0];
@@ -563,6 +588,7 @@ function renderKpiGrid(){
     {label:'Rechazos VISA', val: fmtNum(cur.rechazo_visa_cant), sub: fmtCurrency(cur.rechazo_visa_monto)},
     {label:'Rechazos Mastercard', val: fmtNum(cur.rechazo_master_cant), sub: fmtCurrency(cur.rechazo_master_monto)},
     {label:'Deuda total', val: fmtCurrency(cur.deuda_total), sub: `Cobrada: ${fmtCurrency(cur.deuda_pagada)}`},
+    {label:'Cuotas recuperadas', val: fmtNum(cur.cuotas_recuperadas), sub: `Monto recuperado: ${fmtCurrency(cur.deuda_pagada)}`},
   ];
   document.getElementById('kpiGrid').innerHTML = cards.map(c=>`
     <div class="kpi-card">
@@ -618,13 +644,28 @@ function renderCharts(){
     options: baseOptions()
   });
 
+  const visAg = yearSeries('visitas_agendadas');
+  const venAg = yearSeries('ventas_agendadas');
+  const visOpts = baseOptions({ interaction:{ mode:'index', intersect:false } });
+  visOpts.plugins.tooltip = Object.assign({}, visOpts.plugins.tooltip, {
+    footerColor:'#3DDC97',
+    footerFont:{family:'Inter', size:12, weight:'600'},
+    callbacks:{
+      footer:(items)=>{
+        const i = items[0].dataIndex;
+        const v = visAg[i], s = venAg[i];
+        if(!v || s===null || s===undefined) return '';
+        return 'Conversión: ' + (s / v * 100).toFixed(1).replace('.', ',') + '%';
+      }
+    }
+  });
   charts.vis = new Chart(document.getElementById('chartVisitas'), {
     type:'bar',
     data:{ labels:MONTHS_SHORT, datasets:[
-      {label:'Visitas', data:yearSeries('visitas_total'), backgroundColor:'#2A323B', borderRadius:4},
-      {label:'Ventas', data:yearSeries('ventas_total'), backgroundColor:'#3DDC97', borderRadius:4, type:'line', borderWidth:2, tension:.3, yAxisID:'y'},
+      {label:'Visitas agendadas', data:visAg, backgroundColor:'#6E7A87', borderRadius:4},
+      {label:'Ventas agendadas', data:venAg, backgroundColor:'#3DDC97', borderRadius:4},
     ]},
-    options: baseOptions()
+    options: visOpts
   });
 
   charts.deuda = new Chart(document.getElementById('chartDeuda'), {
@@ -766,11 +807,11 @@ function buildTemplateWorkbook(includeData){
 }
 document.getElementById('downloadTemplateBtn').addEventListener('click', ()=>{
   const wb = buildTemplateWorkbook(false);
-  XLSX.writeFile(wb, 'plantilla_indicadores_sedes.xlsx');
+  saveWorkbook(wb, 'plantilla_indicadores_sedes.xlsx');
 });
 document.getElementById('exportDataBtn').addEventListener('click', ()=>{
   const wb = buildTemplateWorkbook(true);
-  XLSX.writeFile(wb, `indicadores_sedes_export.xlsx`);
+  saveWorkbook(wb, 'indicadores_sedes_export.xlsx');
 });
 
 function labelToFieldId(label){
@@ -856,11 +897,7 @@ dropzone.addEventListener('drop', e=>{
 
 /* ============ JSON BACKUP ============ */
 document.getElementById('exportJsonBtn').addEventListener('click', ()=>{
-  const blob = new Blob([JSON.stringify(state, null, 2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href=url; a.download=`signos_vitales_backup_${new Date().toISOString().slice(0,10)}.json`;
-  a.click(); URL.revokeObjectURL(url);
+  saveFile(`signos_vitales_backup_${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(state, null, 2));
 });
 const dropzoneJson = document.getElementById('dropzoneJson');
 const jsonInput = document.getElementById('jsonInput');
