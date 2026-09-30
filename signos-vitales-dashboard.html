@@ -244,8 +244,11 @@ footer{margin-top:40px;text-align:center;font-size:11.5px;color:var(--muted-2);}
       <div class="chart-card"><h3>Ventas vs. Bajas</h3><div class="canvas-wrap"><canvas id="chartVentasBajas"></canvas></div></div>
       <div class="chart-card"><h3>Débito automático (final de mes)</h3><div class="canvas-wrap"><canvas id="chartDebito"></canvas></div></div>
       <div class="chart-card"><h3>Visitas y conversión a socios</h3><div class="canvas-wrap"><canvas id="chartVisitas"></canvas></div></div>
+      <div class="chart-card"><h3>Planes básicos vs. débito automático</h3><div class="canvas-wrap"><canvas id="chartPlanes"></canvas></div></div>
       <div class="chart-card"><h3>Deuda total vs. deuda cobrada</h3><div class="canvas-wrap"><canvas id="chartDeuda"></canvas></div></div>
     </div>
+
+    <div class="chart-card" style="margin-top:16px;"><h3>Bajas por tipo</h3><div class="canvas-wrap"><canvas id="chartBajasTipo"></canvas></div></div>
 
     <div class="section-title">Comparativa entre sedes · mes seleccionado</div>
     <div class="compare-card"><div class="canvas-wrap"><canvas id="chartCompare"></canvas></div></div>
@@ -340,6 +343,10 @@ const SECTIONS = [
   { key:'debito', title:'Débito automático', fields:[
     {id:'debito_inicio', label:'Débitos (inicio)'},
     {id:'debito_final', label:'Débitos (final)'},
+  ]},
+  { key:'planes', title:'Planes', fields:[
+    {id:'planes_basicos', label:'Planes básicos'},
+    {id:'planes_debito', label:'Planes débito automático'},
   ]},
   { key:'bajas', title:'Bajas y suspensiones', fields:[
     {id:'bajas_total', label:'Bajas totales'},
@@ -625,7 +632,42 @@ function baseOptions(extra={}){
 }
 
 function renderCharts(){
-  destroyChart('vb'); destroyChart('deb'); destroyChart('vis'); destroyChart('deuda');
+  destroyChart('vb'); destroyChart('deb'); destroyChart('vis'); destroyChart('deuda'); destroyChart('bajasTipo'); destroyChart('planes');
+
+  charts.planes = new Chart(document.getElementById('chartPlanes'), {
+    type:'bar',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Planes básicos', data:yearSeries('planes_basicos'), backgroundColor:'#4FB3E8', borderRadius:4},
+      {label:'Planes débito automático', data:yearSeries('planes_debito'), backgroundColor:'#8B85F5', borderRadius:4},
+    ]},
+    options: baseOptions({ interaction:{ mode:'index', intersect:false } })
+  });
+
+  const bSol = yearSeries('bajas_solicitud'), bTra = yearSeries('bajas_traspaso'), bDeu = yearSeries('bajas_deuda');
+  const bajasOpts = baseOptions({ interaction:{ mode:'index', intersect:false } });
+  bajasOpts.scales.x.stacked = true;
+  bajasOpts.scales.y.stacked = true;
+  bajasOpts.plugins.tooltip = Object.assign({}, bajasOpts.plugins.tooltip, {
+    footerColor:'#EDF0F2',
+    footerFont:{family:'Inter', size:12, weight:'600'},
+    callbacks:{
+      footer:(items)=>{
+        const i = items[0].dataIndex;
+        const vals = [bSol[i], bTra[i], bDeu[i]];
+        if(vals.every(v=>v===null || v===undefined)) return '';
+        return 'Total: ' + vals.reduce((t,v)=>t+(Number(v)||0),0);
+      }
+    }
+  });
+  charts.bajasTipo = new Chart(document.getElementById('chartBajasTipo'), {
+    type:'bar',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Bajas solicitadas', data:bSol, backgroundColor:'#FF6B5E'},
+      {label:'Bajas por traspaso', data:bTra, backgroundColor:'#F5B942'},
+      {label:'Bajas por deuda', data:bDeu, backgroundColor:'#8B85F5'},
+    ]},
+    options: bajasOpts
+  });
 
   charts.vb = new Chart(document.getElementById('chartVentasBajas'), {
     type:'bar',
