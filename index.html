@@ -264,7 +264,9 @@ footer{margin-top:40px;text-align:center;font-size:11.5px;color:var(--muted-2);}
       <div class="chart-card"><h3>Ventas vs. Bajas</h3><div class="canvas-wrap"><canvas id="chartVentasBajas"></canvas></div></div>
       <div class="chart-card"><h3>Débito automático (final de mes)</h3><div class="canvas-wrap"><canvas id="chartDebito"></canvas></div></div>
       <div class="chart-card"><h3>Visitas y conversión a socios</h3><div class="canvas-wrap"><canvas id="chartVisitas"></canvas></div></div>
+      <div class="chart-card"><h3>Planes básicos vs. débito automático</h3><div class="canvas-wrap"><canvas id="chartPlanes"></canvas></div></div>
       <div class="chart-card"><h3>Deuda total vs. deuda cobrada</h3><div class="canvas-wrap"><canvas id="chartDeuda"></canvas></div></div>
+      <div class="chart-card"><h3>Bajas por tipo</h3><div class="canvas-wrap"><canvas id="chartBajasTipo"></canvas></div></div>
     </div>
 
     <div class="section-title">Comparativa entre sedes · mes seleccionado</div>
@@ -361,6 +363,10 @@ const SECTIONS = [
     {id:'debito_inicio', label:'Débitos (inicio)'},
     {id:'debito_final', label:'Débitos (final)'},
   ]},
+  { key:'planes', title:'Planes', fields:[
+    {id:'planes_basicos', label:'Planes básicos'},
+    {id:'planes_debito', label:'Planes débito automático'},
+  ]},
   { key:'bajas', title:'Bajas y suspensiones', fields:[
     {id:'bajas_total', label:'Bajas totales'},
     {id:'bajas_solicitud', label:'Bajas por solicitud'},
@@ -387,6 +393,7 @@ const SECTIONS = [
     {id:'rechazo_master_cant', label:'Rechazos Mastercard (cant.)'},
     {id:'rechazo_master_monto', label:'Rechazos Mastercard ($)', currency:true},
     {id:'deuda_total', label:'Deuda total ($)', currency:true},
+    {id:'cuotas_recuperadas', label:'Cantidad de cuotas recuperadas'},
     {id:'deuda_pagada', label:'Deuda cobrada ($)', currency:true},
   ]},
 ];
@@ -656,6 +663,7 @@ function renderKpiGrid(){
     {label:'Rechazos VISA', val: fmtNum(cur.rechazo_visa_cant), sub: fmtCurrency(cur.rechazo_visa_monto)},
     {label:'Rechazos Mastercard', val: fmtNum(cur.rechazo_master_cant), sub: fmtCurrency(cur.rechazo_master_monto)},
     {label:'Deuda total', val: fmtCurrency(cur.deuda_total), sub: `Cobrada: ${fmtCurrency(cur.deuda_pagada)}`},
+    {label:'Cuotas recuperadas', val: fmtNum(cur.cuotas_recuperadas), sub: `Monto recuperado: ${fmtCurrency(cur.deuda_pagada)}`},
   ];
   document.getElementById('kpiGrid').innerHTML = cards.map(c=>`
     <div class="kpi-card">
@@ -692,7 +700,88 @@ function baseOptions(extra={}){
 }
 
 function renderCharts(){
-  destroyChart('vb'); destroyChart('deb'); destroyChart('vis'); destroyChart('deuda');
+  destroyChart('vb'); destroyChart('deb'); destroyChart('vis'); destroyChart('deuda'); destroyChart('bajasTipo'); destroyChart('planes');
+
+  charts.planes = new Chart(document.getElementById('chartPlanes'), {
+    type:'bar',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Planes básicos', data:yearSeries('planes_basicos'), backgroundColor:'#4FB3E8', borderRadius:4},
+      {label:'Planes débito automático', data:yearSeries('planes_debito'), backgroundColor:'#8B85F5', borderRadius:4},
+    ]},
+    options: (()=>{ const o = baseOptions({ interaction:{ mode:'index', intersect:false } }); o.scales.y.beginAtZero = true; o.scales.y.suggestedMax = 5; o.scales.y.ticks = Object.assign({}, o.scales.y.ticks, { precision:0 }); return o; })()
+  });
+
+  const bSol = yearSeries('bajas_solicitud'), bTra = yearSeries('bajas_traspaso'), bDeu = yearSeries('bajas_deuda');
+  const bajasOpts = baseOptions({ interaction:{ mode:'index', intersect:false } });
+  bajasOpts.scales.x.stacked = true;
+  bajasOpts.scales.y.stacked = true;
+  bajasOpts.scales.y.beginAtZero = true;
+  bajasOpts.scales.y.suggestedMax = 5;
+  bajasOpts.scales.y.grace = '10%';
+  bajasOpts.scales.y.ticks = Object.assign({}, bajasOpts.scales.y.ticks, { precision:0 });
+  bajasOpts.plugins.tooltip = Object.assign({}, bajasOpts.plugins.tooltip, {
+    footerColor:'#EDF0F2',
+    footerFont:{family:'Inter', size:12, weight:'600'},
+    callbacks:{
+      footer:(items)=>{
+        const i = items[0].dataIndex;
+        const vals = [bSol[i], bTra[i], bDeu[i]];
+        if(vals.every(v=>v===null || v===undefined)) return '';
+        return 'Total: ' + vals.reduce((t,v)=>t+(Number(v)||0),0);
+      }
+    }
+  });
+  charts.bajasTipo = new Chart(document.getElementById('chartBajasTipo'), {
+    type:'bar',
+    data:{ labels:MONTHS_SHORT, datasets:[
+      {label:'Bajas solicitadas', data:bSol, backgroundColor:'#FF6B5E'},
+      {label:'Bajas por traspaso', data:bTra, backgroundColor:'#F5B942'},
+      {label:'Bajas por deuda', data:bDeu, backgroundColor:'#8B85F5'},
+    ]},
+    options: bajasOpts,
+    plugins:[{
+      id:'valoresBajas',
+      afterDatasetsDraw(chart){
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.textAlign = 'center';
+        // Valor de cada tipo dentro de su tramo
+        ctx.font = '600 11px Inter, sans-serif';
+        ctx.textBaseline = 'middle';
+        chart.data.datasets.forEach((ds, di)=>{
+          const meta = chart.getDatasetMeta(di);
+          if(meta.hidden) return;
+          meta.data.forEach((bar, i)=>{
+            const v = Number(ds.data[i]);
+            if(!v) return;
+            const h = Math.abs(bar.base - bar.y);
+            if(h < 14) return;
+            ctx.fillStyle = '#12161A';
+            ctx.fillText(v, bar.x, (bar.y + bar.base) / 2);
+          });
+        });
+        // Total arriba de cada barra
+        ctx.font = '600 12px Inter, sans-serif';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = '#EDF0F2';
+        chart.data.labels.forEach((_, i)=>{
+          let total = 0, topY = null, x = null;
+          chart.data.datasets.forEach((ds, di)=>{
+            const meta = chart.getDatasetMeta(di);
+            if(meta.hidden) return;
+            const v = Number(ds.data[i]) || 0;
+            if(!v) return;
+            total += v;
+            const bar = meta.data[i];
+            x = bar.x;
+            topY = topY === null ? bar.y : Math.min(topY, bar.y);
+          });
+          if(total > 0) ctx.fillText(total, x, topY - 4);
+        });
+        ctx.restore();
+      }
+    }]
+  });
 
   charts.vb = new Chart(document.getElementById('chartVentasBajas'), {
     type:'bar',
@@ -711,13 +800,28 @@ function renderCharts(){
     options: baseOptions()
   });
 
+  const visAg = yearSeries('visitas_agendadas');
+  const venAg = yearSeries('ventas_agendadas');
+  const visOpts = baseOptions({ interaction:{ mode:'index', intersect:false } });
+  visOpts.plugins.tooltip = Object.assign({}, visOpts.plugins.tooltip, {
+    footerColor:'#3DDC97',
+    footerFont:{family:'Inter', size:12, weight:'600'},
+    callbacks:{
+      footer:(items)=>{
+        const i = items[0].dataIndex;
+        const v = visAg[i], s = venAg[i];
+        if(!v || s===null || s===undefined) return '';
+        return 'Conversión: ' + (s / v * 100).toFixed(1).replace('.', ',') + '%';
+      }
+    }
+  });
   charts.vis = new Chart(document.getElementById('chartVisitas'), {
     type:'bar',
     data:{ labels:MONTHS_SHORT, datasets:[
-      {label:'Visitas', data:yearSeries('visitas_total'), backgroundColor:'#2A323B', borderRadius:4},
-      {label:'Ventas', data:yearSeries('ventas_total'), backgroundColor:'#3DDC97', borderRadius:4, type:'line', borderWidth:2, tension:.3, yAxisID:'y'},
+      {label:'Visitas agendadas', data:visAg, backgroundColor:'#6E7A87', borderRadius:4},
+      {label:'Ventas agendadas', data:venAg, backgroundColor:'#3DDC97', borderRadius:4},
     ]},
-    options: baseOptions()
+    options: visOpts
   });
 
   charts.deuda = new Chart(document.getElementById('chartDeuda'), {
