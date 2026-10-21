@@ -246,9 +246,8 @@ footer{margin-top:40px;text-align:center;font-size:11.5px;color:var(--muted-2);}
       <div class="chart-card"><h3>Visitas y conversión a socios</h3><div class="canvas-wrap"><canvas id="chartVisitas"></canvas></div></div>
       <div class="chart-card"><h3>Planes básicos vs. débito automático</h3><div class="canvas-wrap"><canvas id="chartPlanes"></canvas></div></div>
       <div class="chart-card"><h3>Deuda total vs. deuda cobrada</h3><div class="canvas-wrap"><canvas id="chartDeuda"></canvas></div></div>
+      <div class="chart-card"><h3>Bajas por tipo</h3><div class="canvas-wrap"><canvas id="chartBajasTipo"></canvas></div></div>
     </div>
-
-    <div class="chart-card" style="margin-top:16px;"><h3>Bajas por tipo</h3><div class="canvas-wrap"><canvas id="chartBajasTipo"></canvas></div></div>
 
     <div class="section-title">Comparativa entre sedes · mes seleccionado</div>
     <div class="compare-card"><div class="canvas-wrap"><canvas id="chartCompare"></canvas></div></div>
@@ -640,13 +639,17 @@ function renderCharts(){
       {label:'Planes básicos', data:yearSeries('planes_basicos'), backgroundColor:'#4FB3E8', borderRadius:4},
       {label:'Planes débito automático', data:yearSeries('planes_debito'), backgroundColor:'#8B85F5', borderRadius:4},
     ]},
-    options: baseOptions({ interaction:{ mode:'index', intersect:false } })
+    options: (()=>{ const o = baseOptions({ interaction:{ mode:'index', intersect:false } }); o.scales.y.beginAtZero = true; o.scales.y.suggestedMax = 5; o.scales.y.ticks = Object.assign({}, o.scales.y.ticks, { precision:0 }); return o; })()
   });
 
   const bSol = yearSeries('bajas_solicitud'), bTra = yearSeries('bajas_traspaso'), bDeu = yearSeries('bajas_deuda');
   const bajasOpts = baseOptions({ interaction:{ mode:'index', intersect:false } });
   bajasOpts.scales.x.stacked = true;
   bajasOpts.scales.y.stacked = true;
+  bajasOpts.scales.y.beginAtZero = true;
+  bajasOpts.scales.y.suggestedMax = 5;
+  bajasOpts.scales.y.grace = '10%';
+  bajasOpts.scales.y.ticks = Object.assign({}, bajasOpts.scales.y.ticks, { precision:0 });
   bajasOpts.plugins.tooltip = Object.assign({}, bajasOpts.plugins.tooltip, {
     footerColor:'#EDF0F2',
     footerFont:{family:'Inter', size:12, weight:'600'},
@@ -666,7 +669,49 @@ function renderCharts(){
       {label:'Bajas por traspaso', data:bTra, backgroundColor:'#F5B942'},
       {label:'Bajas por deuda', data:bDeu, backgroundColor:'#8B85F5'},
     ]},
-    options: bajasOpts
+    options: bajasOpts,
+    plugins:[{
+      id:'valoresBajas',
+      afterDatasetsDraw(chart){
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.textAlign = 'center';
+        // Valor de cada tipo dentro de su tramo
+        ctx.font = '600 11px Inter, sans-serif';
+        ctx.textBaseline = 'middle';
+        chart.data.datasets.forEach((ds, di)=>{
+          const meta = chart.getDatasetMeta(di);
+          if(meta.hidden) return;
+          meta.data.forEach((bar, i)=>{
+            const v = Number(ds.data[i]);
+            if(!v) return;
+            const h = Math.abs(bar.base - bar.y);
+            if(h < 14) return;
+            ctx.fillStyle = '#12161A';
+            ctx.fillText(v, bar.x, (bar.y + bar.base) / 2);
+          });
+        });
+        // Total arriba de cada barra
+        ctx.font = '600 12px Inter, sans-serif';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = '#EDF0F2';
+        chart.data.labels.forEach((_, i)=>{
+          let total = 0, topY = null, x = null;
+          chart.data.datasets.forEach((ds, di)=>{
+            const meta = chart.getDatasetMeta(di);
+            if(meta.hidden) return;
+            const v = Number(ds.data[i]) || 0;
+            if(!v) return;
+            total += v;
+            const bar = meta.data[i];
+            x = bar.x;
+            topY = topY === null ? bar.y : Math.min(topY, bar.y);
+          });
+          if(total > 0) ctx.fillText(total, x, topY - 4);
+        });
+        ctx.restore();
+      }
+    }]
   });
 
   charts.vb = new Chart(document.getElementById('chartVentasBajas'), {
