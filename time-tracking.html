@@ -67,6 +67,13 @@
   .today-list{margin-top:16px;}
   .today-list .row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:13.5px;}
   .today-list .row:last-child{border-bottom:none;}
+  .mes-nav{display:flex;align-items:center;justify-content:space-between;margin:2px 0 6px;}
+  .mes-nav button{background:transparent;border:1px solid var(--line);color:inherit;border-radius:8px;width:38px;height:34px;font-size:16px;cursor:pointer;}
+  .mes-nav button:disabled{opacity:.3;cursor:default;}
+  .mes-nav span{font-weight:700;font-size:14px;}
+  .mes-total{color:var(--muted);font-size:12.5px;margin-bottom:6px;}
+  .solo-lectura{color:var(--muted);font-size:11.5px;margin:12px 0 0;}
+  .today-list .row .horas{text-align:right;}
   .today-list .row span:first-child{color:var(--muted);}
 
   .empty{color:var(--muted);font-size:13px;text-align:center;padding:24px 0;}
@@ -165,8 +172,15 @@
   </div>
 
   <div class="card" id="todayCard" style="display:none;">
-    <div class="section-title">Tus últimos ingresos</div>
+    <div class="section-title">Tus ingresos del mes</div>
+    <div class="mes-nav">
+      <button type="button" id="mesPrev" aria-label="Mes anterior">&#8592;</button>
+      <span id="mesTitulo"></span>
+      <button type="button" id="mesNext" aria-label="Mes siguiente">&#8594;</button>
+    </div>
+    <div class="mes-total" id="mesTotal"></div>
     <div class="today-list" id="todayList"></div>
+    <p class="solo-lectura">Este historial es solo de consulta. Si hay algún error, avisale a coordinación.</p>
   </div>
 
   </div>
@@ -199,7 +213,9 @@
 
   let selectedSede = null;
   let empleados = [];
-  let fichadas = [];
+  let ubicSedes = {};     // ubicación de cada gimnasio (la configura coordinación)
+  let fichadas = [];      // ingresos del formato anterior (registro único), mientras sigan ahí
+  let porMes = {};        // ingresos por mes: { 'fichadas-2026-12': [...] }
   let empleadoActual = null;
   let candidatos = [];
 
@@ -237,15 +253,79 @@
       empleados = rEmp.exists ? JSON.parse(rEmp.data().value) : [];
     } catch(e){ empleados = []; }
     try {
+      const rCfg = await db.collection('storage').doc('config-sistema-data').get();
+      ubicSedes = rCfg.exists ? (JSON.parse(rCfg.data().value).sedesUbic || {}) : {};
+    } catch(e){ ubicSedes = {}; }
+    try {
       const rFich = await db.collection('storage').doc(K_FICH).get();
       fichadas = rFich.exists ? JSON.parse(rFich.data().value) : [];
     } catch(e){ fichadas = []; }
+    await cargarMes(claveMesDe(new Date()));
   }
-  async function guardarFichadas(){
+  // Los ingresos se guardan en un registro por mes (fichadas-AAAA-MM), así ningún registro se llena.
+  function claveMesDe(d){ return 'fichadas-' + d.getFullYear() + '-' + pad2(d.getMonth()+1); }
+  async function cargarMes(clave){
     try {
-      await db.collection('storage').doc(K_FICH).set({ value: JSON.stringify(fichadas), updatedAt: Date.now() });
+      const r = await db.collection('storage').doc(clave).get();
+      porMes[clave] = r.exists ? JSON.parse(r.data().value) : [];
       return true;
     } catch(e){ return false; }
+  }
+  // Agrega el ingreso sobre la lista VIGENTE de la base (no sobre la copia que se cargó al elegir la sede),
+  // dentro de una transacción: así no se borra lo que otras personas hayan marcado mientras tanto.
+  async function agregarFichadaSegura(data){
+    // Si justo marcan muchas personas a la vez, Firestore puede pedir reintentar: probamos hasta 4 veces.
+    for(let intento = 0; intento < 4; intento++){
+      if(await agregarFichadaUnaVez(data)) return true;
+      await new Promise(r => setTimeout(r, 400 * (intento + 1) + Math.random() * 400));
+    }
+    return false;
+  }
+  async function agregarFichadaUnaVez(data){
+    try {
+      const ref = db.collection('storage').doc('fichadas-' + data.fecha.slice(0,7));
+      let resultado = null;
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const vigentes = snap.exists ? JSON.parse(snap.data().value) : [];
+        if(vigentes.some(f => f.id === data.id)) { resultado = vigentes; return; }
+        vigentes.push(data);
+        tx.set(ref, { value: JSON.stringify(vigentes), updatedAt: Date.now() });
+        resultado = vigentes;
+      });
+      porMes['fichadas-' + data.fecha.slice(0,7)] = resultado; // el historial en pantalla pasa a incluir también lo de los demás
+      return true;
+    } catch(err){ return false; }
+  }
+
+  // --- Control de ubicación: solo se puede marcar estando cerca del gimnasio ---
+  function distanciaM(lat1, lng1, lat2, lng2){
+    const R = 6371000, rad = x => x * Math.PI / 180;
+    const dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng/2)**2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+  // Devuelve {ok, distM, precM, msg}. Si la sede no tiene ubicación configurada, deja marcar.
+  function verificarUbicacion(){
+    const u = ubicSedes[selectedSede.name];
+    if(!u || u.lat == null || u.lng == null) return Promise.resolve({ok:true});
+    return new Promise(resolve => {
+      if(!navigator.geolocation){
+        resolve({ok:false, msg:"Este navegador no permite verificar la ubicación. Probá con Chrome o Safari."}); return;
+      }
+      navigator.geolocation.getCurrentPosition(pos => {
+        const dist = distanciaM(pos.coords.latitude, pos.coords.longitude, u.lat, u.lng);
+        const prec = pos.coords.accuracy || 0;
+        const radio = u.radio || 150;
+        // se descuenta la imprecisión del GPS (hasta 100 m) para no rechazar a quien sí está adentro
+        if(dist - Math.min(prec, 100) <= radio) resolve({ok:true, distM:Math.round(dist), precM:Math.round(prec)});
+        else resolve({ok:false, msg:"No parece que estés en " + selectedSede.name + " (estás a unos " + Math.round(dist) + " m). Marcá tu ingreso cuando llegues."});
+      }, err => {
+        resolve({ok:false, msg: err.code === 1
+          ? "Necesitamos tu ubicación para marcar el ingreso. Permitila en el navegador y probá de nuevo."
+          : "No pudimos obtener tu ubicación. Probá de nuevo en unos segundos."});
+      }, {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+    });
   }
 
   function renderSedeGrid(){
@@ -328,7 +408,18 @@
     $("#todayCard").style.display = "block";
     $("#welcomeMsg").textContent = "Hola, " + emp.nombre;
     $("#actionError").style.display = "none";
+    mesVer = mesActual();
     renderHistorial();
+    // trae lo último de la base, así el historial incluye todo lo marcado hasta ahora
+    Promise.all([
+      db.collection('storage').doc(K_FICH).get(),
+      cargarMes(claveMesDe(new Date()))
+    ]).then(([r]) => {
+      if(empleadoActual && empleadoActual.id === emp.id){
+        fichadas = r.exists ? JSON.parse(r.data().value) : [];
+        renderHistorial();
+      }
+    }).catch(()=>{});
   }
 
   $("#logoutBtn").addEventListener("click", ()=>{
@@ -344,6 +435,15 @@
     const errEl = $("#actionError");
     errEl.style.display = "none";
     btn.disabled = true;
+    btn.textContent = "Verificando ubicación...";
+    const ubic = await verificarUbicacion();
+    if(!ubic.ok){
+      btn.disabled = false;
+      btn.textContent = "Marcar ingreso ahora";
+      errEl.textContent = ubic.msg;
+      errEl.style.display = "block";
+      return;
+    }
     btn.textContent = "Registrando...";
 
     const ahora = new Date();
@@ -357,33 +457,55 @@
       fecha, hora,
       timestampMs: ahora.getTime()
     };
-    fichadas.push(data);
-    const ok = await guardarFichadas();
+    if(ubic.distM != null){ data.distM = ubic.distM; data.precM = ubic.precM; }
+    const ok = await agregarFichadaSegura(data);
     btn.disabled = false;
     btn.textContent = "Marcar ingreso ahora";
     if(ok){
+      mesVer = mesActual();
       renderHistorial();
     } else {
-      fichadas.pop();
       errEl.textContent = "No se pudo guardar. Probá de nuevo.";
       errEl.style.display = "block";
     }
   });
 
+  let mesVer = null; // {a: año, m: mes 0-11}
+  function mesActual(){ const d = new Date(); return {a: d.getFullYear(), m: d.getMonth()}; }
   function renderHistorial(){
-    const propias = fichadas
-      .filter(f => f.empleadoId === empleadoActual.id)
-      .sort((a,b) => (b.timestampMs||0) - (a.timestampMs||0))
-      .slice(0, 8);
+    if(!mesVer) mesVer = mesActual();
+    const hoy = mesActual();
+    const clave = mesVer.a + "-" + pad2(mesVer.m + 1);
+    const vistos = new Set();
+    const propias = fichadas.concat(porMes['fichadas-' + clave] || [])
+      .filter(f => { if(vistos.has(f.id)) return false; vistos.add(f.id); return true; })
+      .filter(f => f.empleadoId === empleadoActual.id && (f.fecha || "").startsWith(clave))
+      .sort((x,y) => (y.timestampMs||0) - (x.timestampMs||0));
+    let t = new Date(mesVer.a, mesVer.m, 1).toLocaleDateString("es-AR", {month:"long", year:"numeric"});
+    $("#mesTitulo").textContent = t.charAt(0).toUpperCase() + t.slice(1);
+    $("#mesNext").disabled = (mesVer.a === hoy.a && mesVer.m === hoy.m);
+    const dias = {};
+    propias.forEach(f => { (dias[f.fecha] = dias[f.fecha] || []).push(f); });
+    const nDias = Object.keys(dias).length;
+    $("#mesTotal").textContent = propias.length === 0 ? "" :
+      propias.length + (propias.length === 1 ? " ingreso" : " ingresos") + " en " + nDias + (nDias === 1 ? " día" : " días");
     const el = $("#todayList");
     if(propias.length === 0){
-      el.innerHTML = '<div class="empty">Todavía no marcaste ningún ingreso.</div>';
+      el.innerHTML = '<div class="empty">No hay ingresos registrados en este mes.</div>';
       return;
     }
-    el.innerHTML = propias.map(f => `
-      <div class="row"><span>${fmtFecha(f.fecha)}</span><span><strong>${escapeHtml(f.hora)}</strong></span></div>
-    `).join("");
+    el.innerHTML = Object.keys(dias).sort().reverse().map(fecha => {
+      const horas = dias[fecha].sort((x,y) => (x.timestampMs||0) - (y.timestampMs||0)).map(f => escapeHtml(f.hora)).join(" · ");
+      return `<div class="row"><span>${fmtFecha(fecha)}</span><span class="horas"><strong>${horas}</strong></span></div>`;
+    }).join("");
   }
+  function irAMes(){
+    renderHistorial();
+    const k = 'fichadas-' + mesVer.a + '-' + pad2(mesVer.m + 1);
+    cargarMes(k).then(()=>{ if(empleadoActual) renderHistorial(); }); // siempre trae lo último de ese mes
+  }
+  $("#mesPrev").addEventListener("click", ()=>{ mesVer = {a: mesVer.m === 0 ? mesVer.a - 1 : mesVer.a, m: (mesVer.m + 11) % 12}; irAMes(); });
+  $("#mesNext").addEventListener("click", ()=>{ mesVer = {a: mesVer.m === 11 ? mesVer.a + 1 : mesVer.a, m: (mesVer.m + 1) % 12}; irAMes(); });
 
   renderSedeGrid();
 })();
